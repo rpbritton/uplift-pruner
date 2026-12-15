@@ -18,8 +18,9 @@ A tool to remove chairlift and shuttle segments from mountain bike activities to
 ## Development
 
 ```bash
-npm install
-npm run dev
+mise install
+mise exec -- npm ci
+mise exec -- npm run dev
 ```
 
 ## Environment Variables
@@ -32,7 +33,7 @@ npm run dev
 
 Deploy to Cloudflare Pages:
 
-- Build command: `npm run build`
+- Build command: `mise exec -- npm run build`
 - Output directory: `.svelte-kit/cloudflare`
 
 ## Tech Stack

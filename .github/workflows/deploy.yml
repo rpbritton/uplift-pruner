@@ -15,22 +15,20 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
+      - name: Setup mise
+        uses: jdx/mise-action@v5
 
       - name: Install dependencies
-        run: npm ci
+        run: mise exec -- npm ci
 
       - name: Format check
-        run: npm run lint
+        run: mise exec -- npm run lint
 
       - name: Type check
-        run: npm run check
+        run: mise exec -- npm run check
 
       - name: Build
-        run: npm run build
+        run: mise exec -- npm run build
 
       - name: Deploy to Cloudflare Pages
         uses: cloudflare/wrangler-action@v3
