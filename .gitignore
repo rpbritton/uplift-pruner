@@ -11,3 +11,4 @@ vite.config.ts.timestamp-*
 .wrangler
 .dev.vars
 TODO.md
+.workshop.lock
