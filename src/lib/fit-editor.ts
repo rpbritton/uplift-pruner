@@ -6,10 +6,27 @@
 import { Decoder, Encoder, Profile, Stream } from '@garmin/fitsdk';
 import type { TimeInterval } from './intervals';
 
+// Smooth altitude data to filter sensor noise before computing elevation changes.
+const ALTITUDE_SMOOTHING_WINDOW = 21; // samples (~20s at 1 Hz)
+// Minimum climb/descent (meters) used to distinguish laps from terrain noise.
+const SIGNIFICANT_ELEVATION_THRESHOLD = 50;
+
+interface FitRecord {
+	timestamp: Date;
+	altitude?: number;
+	distance?: number;
+	speed?: number;
+	heartRate?: number;
+	cadence?: number;
+	power?: number;
+	temperature?: number;
+	[key: string]: unknown;
+}
+
 interface FitMessages {
 	fileIdMessages: any[];
 	deviceInfoMessages: any[];
-	recordMessages: any[];
+	recordMessages: FitRecord[];
 	lapMessages: any[];
 	sessionMessages: any[];
 	activityMessages: any[];
@@ -37,7 +54,7 @@ interface LapStats {
 	totalWork: number | null;
 	totalCalories: number | null;
 	avgTemperature: number | null;
-	records: any[];
+	records: FitRecord[];
 }
 
 export interface ActivityStats {
@@ -126,9 +143,8 @@ export function removeFitIntervals(
 	const sessionStats = calculateSessionStats(lapStats);
 
 	// Step 5.5: Count significant laps (laps with meaningful descent)
-	const SIGNIFICANT_DESCENT_THRESHOLD = 50; // meters
 	const numSignificantLaps = lapStats.filter(
-		(lap) => lap.totalDescent > SIGNIFICANT_DESCENT_THRESHOLD
+		(lap) => lap.totalDescent > SIGNIFICANT_ELEVATION_THRESHOLD
 	).length;
 
 	console.log('Significant laps:', {
@@ -137,7 +153,7 @@ export function removeFitIntervals(
 		lapDescents: lapStats.map((lap, i) => ({
 			lapNum: i + 1,
 			descent: lap.totalDescent,
-			significant: lap.totalDescent > SIGNIFICANT_DESCENT_THRESHOLD
+			significant: lap.totalDescent > SIGNIFICANT_ELEVATION_THRESHOLD
 		}))
 	});
 
@@ -162,9 +178,9 @@ export function removeFitIntervals(
 /**
  * Split records into laps, excluding intervals
  */
-function splitIntoLaps(records: any[], intervals: TimeInterval[]): any[][] {
-	const laps: any[][] = [];
-	let currentLap: any[] = [];
+function splitIntoLaps(records: FitRecord[], intervals: TimeInterval[]): FitRecord[][] {
+	const runs: FitRecord[][] = [];
+	let currentRun: FitRecord[] = [];
 
 	for (let i = 0; i < records.length; i++) {
 		const record = records[i];
@@ -175,24 +191,28 @@ function splitIntoLaps(records: any[], intervals: TimeInterval[]): any[][] {
 		);
 
 		if (inInterval) {
-			// If we have accumulated records, save them as a lap
-			if (currentLap.length > 0) {
-				laps.push(currentLap);
-				currentLap = [];
+			// If we have accumulated records, save them as a run
+			if (currentRun.length > 0) {
+				runs.push(currentRun);
+				currentRun = [];
 			}
 		} else {
-			// Add record to current lap
-			currentLap.push(record);
+			// Add record to current run
+			currentRun.push(record);
 		}
 	}
 
-	// Add final lap if any records remain
-	if (currentLap.length > 0) {
-		laps.push(currentLap);
+	// Add final run if any records remain
+	if (currentRun.length > 0) {
+		runs.push(currentRun);
 	}
+
+	// Each kept run may still contain multiple laps (e.g. pedaled climbs).
+	const laps = runs.flatMap((run) => splitRunAtSignificantClimbs(run));
 
 	console.log('Split into laps:', {
 		totalRecords: records.length,
+		runsCreated: runs.length,
 		lapsCreated: laps.length,
 		lapSizes: laps.map((l) => l.length),
 		intervalsRemoved: intervals.length
@@ -202,9 +222,74 @@ function splitIntoLaps(records: any[], intervals: TimeInterval[]): any[][] {
 }
 
 /**
+ * Split a continuous run of records into laps whenever a significant climb is detected.
+ * The new lap starts at the bottom of the climb, so short climbs during descents
+ * and transfers between consecutive lifts are not counted as separate laps.
+ */
+function splitRunAtSignificantClimbs(records: FitRecord[]): FitRecord[][] {
+	if (records.length === 0) return [];
+
+	const altitudes = smoothAltitudes(records);
+	const cuts = [0];
+	let lastCut = 0;
+	let peak = altitudes[0];
+	let canSplit = false;
+	let valleyIndex = 0;
+	let valleyAltitude = altitudes[0];
+
+	for (let i = 1; i < records.length; i++) {
+		const altitude = altitudes[i];
+
+		if (!canSplit) {
+			if (altitude > peak) {
+				peak = altitude;
+			} else if (peak - altitude >= SIGNIFICANT_ELEVATION_THRESHOLD) {
+				canSplit = true;
+				valleyIndex = i;
+				valleyAltitude = altitude;
+			}
+		} else if (altitude < valleyAltitude) {
+			valleyIndex = i;
+			valleyAltitude = altitude;
+		} else if (altitude - valleyAltitude >= SIGNIFICANT_ELEVATION_THRESHOLD) {
+			if (valleyIndex > lastCut) {
+				cuts.push(valleyIndex);
+				lastCut = valleyIndex;
+			}
+			canSplit = false;
+			peak = altitude;
+		}
+	}
+
+	return cuts.map((start, index) =>
+		records.slice(start, index + 1 < cuts.length ? cuts[index + 1] : records.length)
+	);
+}
+
+/**
+ * Centered moving average of record altitudes to remove sensor noise.
+ */
+function smoothAltitudes(records: Pick<FitRecord, 'altitude'>[]): number[] {
+	const halfWindow = Math.floor(ALTITUDE_SMOOTHING_WINDOW / 2);
+	const smoothed = new Array<number>(records.length);
+
+	for (let i = 0; i < records.length; i++) {
+		const start = Math.max(0, i - halfWindow);
+		const end = Math.min(records.length, i + halfWindow + 1);
+		let sum = 0;
+		for (let j = start; j < end; j++) {
+			sum += records[j].altitude || 0;
+		}
+		smoothed[i] = sum / (end - start);
+	}
+
+	return smoothed;
+}
+
+/**
  * Calculate statistics for a single lap
  */
-function calculateLapStats(records: any[]): LapStats {
+function calculateLapStats(records: FitRecord[]): LapStats {
 	if (records.length === 0) {
 		throw new Error('Cannot calculate stats for empty lap');
 	}
@@ -219,10 +304,11 @@ function calculateLapStats(records: any[]): LapStats {
 	const totalDistance = endDistance - startDistance;
 
 	// Elevation
+	const altitudes = smoothAltitudes(records);
 	let totalAscent = 0;
 	let totalDescent = 0;
 	for (let i = 1; i < records.length; i++) {
-		const elevDiff = (records[i].altitude || 0) - (records[i - 1].altitude || 0);
+		const elevDiff = altitudes[i] - altitudes[i - 1];
 		if (elevDiff > 0) {
 			totalAscent += elevDiff;
 		} else if (elevDiff < 0) {
