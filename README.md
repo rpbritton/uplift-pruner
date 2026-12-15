@@ -27,6 +27,7 @@ mise exec -- npm run dev
 
 - `PUBLIC_STRAVA_CLIENT_ID`
 - `STRAVA_CLIENT_SECRET`
+- `PUBLIC_CARTO_API_KEY`
 - `SESSION_SECRET`
 
 ## Deployment

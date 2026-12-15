@@ -4,6 +4,7 @@
 	import polyline from '@mapbox/polyline';
 	import { Focus } from 'lucide-svelte';
 	import { COLORS } from '$lib/constants/colors';
+	import { env } from '$env/dynamic/public';
 
 	interface Props {
 		activity: any;
@@ -44,20 +45,14 @@
 
 			// Check dark mode and use appropriate tiles
 			const isDarkMode = document.documentElement.classList.contains('dark');
+			const style = isDarkMode ? 'dark_all' : 'light_all';
+			const cartoKey = encodeURIComponent(env.PUBLIC_CARTO_API_KEY ?? '');
 
-			if (isDarkMode) {
-				// Dark Matter tiles for dark mode
-				L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-					attribution: '© OpenStreetMap contributors © CARTO',
-					maxZoom: 19
-				}).addTo(map);
-			} else {
-				// Positron tiles for light mode
-				L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
-					attribution: '© OpenStreetMap contributors © CARTO',
-					maxZoom: 19
-				}).addTo(map);
-			}
+			L.tileLayer(`https://{s}.basemaps.cartocdn.com/${style}/{z}/{x}/{y}{r}.png?key=${cartoKey}`, {
+				attribution:
+					'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>, &copy; <a href="https://carto.com/attribution/">CARTO</a>',
+				maxZoom: 19
+			}).addTo(map);
 
 			// Use detailed stream data if available, otherwise fall back to summary polyline
 			if (activity.streams?.latlng?.data) {
